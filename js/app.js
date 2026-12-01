@@ -1,96 +1,524 @@
 import { mission } from "../data/missions.js";
 import { authReady } from "./firebase.js";
+import {
+  createRoomRemote, getRoomDirectory, claimTeam,
+  listenAllTeams, listenTeam, writeTeam, updateRoomStatus
+} from "./room-service.js";
 
 const $ = (id) => document.getElementById(id);
-const STORAGE_KEY = "arquivo-secreto-v1";
+const STORAGE_KEY = "arquivo-secreto-v2";
 let state = loadState();
 let activeTeamId = null;
 let activeChallengeId = null;
 let timerHandle = null;
-let hintShown = {};
+let currentUid = null;
+let role = "visitor";
+let stopTeamsListener = null;
+let stopTeamListener = null;
+let roomLookup = null;
 
-authReady.then(() => {
-  const status = document.getElementById("firebase-status");
+function loadState() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || { room: null, teams: [] }; }
+  catch { return { room: null, teams: [] }; }
+}
+function persistLocal() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn(error); }
+}
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2600);
+}
+function code() { return Math.random().toString(36).slice(2, 8).toUpperCase(); }
+function teamTemplate(name, id) {
+  return { id, name, memberUid: null, answers: {}, hints: {}, essay: "", finishedAt: null };
+}
+function currentTeam() { return state.teams.find((team) => team.id === activeTeamId); }
+function solvedCount(team) {
+  return mission.challenges.filter((challenge) => team.answers?.[challenge.id]?.correct === true).length;
+}
+function score(team) {
+  return mission.challenges.reduce((sum, challenge) => {
+    const answer = team.answers?.[challenge.id];
+    if (!answer?.correct) return sum;
+    return sum + (challenge.type === "text" ? 100 : Math.max(50, 100 - (team.hints?.[challenge.id] || 0) * 25));
+  }, 0) + (team.finishedAt ? 200 : 0);
+}
+function switchView(view) {
+  document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  $("student-view").classList.toggle("hidden", view !== "student");
+  $("teacher-view").classList.toggle("hidden", view !== "teacher");
+}
+document.querySelectorAll(".tab").forEach((button) => button.addEventListener("click", () => switchView(button.dataset.view)));
+
+authReady.then((user) => {
+  currentUid = user.uid;
+  const status = $("firebase-status");
   if (status) status.textContent = "IDENTIDADE FIREBASE ATIVA";
+  if (state.room?.ownerUid === currentUid) {
+    role = "teacher";
+    attachTeacherListener(state.room.code);
+    showRoomForTeacher();
+  }
 }).catch((error) => {
-  const status = document.getElementById("firebase-status");
+  const status = $("firebase-status");
   if (status) status.textContent = "FALHA NA AUTENTICAÇÃO";
   console.error("Firebase Authentication:", error);
+  toast("Não foi possível autenticar neste dispositivo.");
 });
 
-function loadState(){ try{return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {room:null,teams:[]};}catch{return {room:null,teams:[]};} }
-function save(){ localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); renderTeacher(); }
-function toast(message){const el=$("toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),2300);}
-function code(){return Math.random().toString(36).slice(2,8).toUpperCase();}
-function teamTemplate(name,id){return {id,name,answers:{},hints:{},essay:"",finishedAt:null};}
-function currentTeam(){return state.teams.find(t=>t.id===activeTeamId);}
-function solvedCount(team){return mission.challenges.filter(c=>team.answers[c.id]?.correct).length;}
-function score(team){return mission.challenges.reduce((sum,c)=>{const a=team.answers[c.id];if(!a?.correct)return sum;return sum+(c.type==="text"?100:Math.max(50,100-(team.hints[c.id]||0)*25));},0)+(team.finishedAt?200:0);}
-function switchView(view){document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.view===view));$("student-view").classList.toggle("hidden",view!=="student");$("teacher-view").classList.toggle("hidden",view!=="teacher");}
-document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>switchView(b.dataset.view)));
-
-function renderNameInputs(){const n=Number($("team-count").value);$("team-names").innerHTML="";for(let i=0;i<n;i++){const input=document.createElement("input");input.placeholder=`Nome da equipe ${i+1}`;input.value=state.teams[i]?.name||["Equipe Alfa","Equipe Bravo","Equipe Charlie","Equipe Delta","Equipe Echo","Equipe Foxtrot","Equipe Golf","Equipe Hotel"][i];input.dataset.teamName="";$("team-names").append(input);}}
-$("team-count").addEventListener("change",renderNameInputs);
-function createRoom(){
-  const names=[...document.querySelectorAll("[data-team-name]")].map((e,i)=>e.value.trim()||`Equipe ${i+1}`);
-  state={room:{code:code(),duration:Number($("duration").value),createdAt:Date.now(),endsAt:Date.now()+Number($("duration").value)*60000},teams:names.map((n,i)=>teamTemplate(n,`t${i+1}`))};
-  activeTeamId=null;activeChallengeId=null;save();$("room-code-display").textContent=state.room.code;$("room-created").classList.remove("hidden");$("room-label").textContent=`SALA ${state.room.code}`;populateTeamSelect();$("join-code").value=state.room.code;renderTeacher();toast("Sala criada neste dispositivo.");
+function renderNameInputs() {
+  const count = Number($("team-count").value);
+  $("team-names").innerHTML = "";
+  for (let i = 0; i < count; i++) {
+    const input = document.createElement("input");
+    input.placeholder = `Nome da equipe ${i + 1}`;
+    input.value = ["Equipe Alfa", "Equipe Bravo", "Equipe Charlie", "Equipe Delta", "Equipe Echo", "Equipe Foxtrot", "Equipe Golf", "Equipe Hotel"][i];
+    input.dataset.teamName = "";
+    $("team-names").append(input);
+  }
 }
-$("create-room").addEventListener("click",createRoom);
-function populateTeamSelect(){const select=$("team-select");select.innerHTML='<option value="">Selecione uma equipe</option>';state.teams.forEach(t=>{const o=document.createElement("option");o.value=t.id;o.textContent=t.name;select.append(o);});}
-$("copy-code").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(state.room?.code||"");toast("Código copiado.");}catch{toast("Não foi possível copiar automaticamente.");}});
-$("join-btn").addEventListener("click",()=>{
-  if(!state.room){toast("O professor precisa criar uma sala primeiro.");return;}
-  if($("join-code").value.trim().toUpperCase()!==state.room.code){toast("Código de sala não encontrado neste dispositivo.");return;}
-  if(!$("team-select").value){toast("Selecione sua equipe.");return;}
-  activeTeamId=$("team-select").value;activeChallengeId=null;hintShown={};$("student-empty").classList.add("hidden");$("game-area").classList.remove("hidden");$("active-team").textContent=currentTeam().name;renderChallenges();updateProgress();startTimer();toast("Acesso autorizado. Boa investigação.");
+$("team-count").addEventListener("change", renderNameInputs);
+
+async function createRoom() {
+  if (!currentUid) { toast("Aguarde a autenticação do Firebase."); return; }
+  const names = [...document.querySelectorAll("[data-team-name]")].map((input, index) => input.value.trim() || `Equipe ${index + 1}`);
+  const duration = Number($("duration").value);
+  const newRoom = {
+    code: code(), duration, createdAt: Date.now(),
+    endsAt: Date.now() + duration * 60000, ownerUid: currentUid
+  };
+  const teams = names.map((name, index) => teamTemplate(name, `t${index + 1}`));
+  try {
+    await createRoomRemote(newRoom, teams, currentUid);
+    if (stopTeamsListener) stopTeamsListener();
+    if (stopTeamListener) stopTeamListener();
+    state = { room: newRoom, teams };
+    role = "teacher";
+    persistLocal();
+    attachTeacherListener(newRoom.code);
+    showRoomForTeacher();
+    toast("Sala criada e publicada no Firebase.");
+  } catch (error) {
+    console.error(error);
+    toast("Não foi possível criar a sala. Verifique as regras do banco.");
+  }
+}
+$("create-room").addEventListener("click", createRoom);
+
+function showRoomForTeacher() {
+  if (!state.room) return;
+  $("room-code-display").textContent = state.room.code;
+  $("room-created").classList.remove("hidden");
+  $("room-label").textContent = `SALA ${state.room.code}`;
+  $("join-code").value = state.room.code;
+  populateTeamSelect(state.teams.map((team) => ({ id: team.id, name: team.name })));
+  renderTeacher();
+}
+function attachTeacherListener(roomCode) {
+  if (stopTeamsListener) stopTeamsListener();
+  stopTeamsListener = listenAllTeams(roomCode, (teams) => {
+    if (role !== "teacher" || state.room?.code !== roomCode) return;
+    state.teams = teams;
+    persistLocal();
+    renderTeacher();
+  }, (error) => {
+    console.error(error);
+    toast("Falha ao acompanhar as equipes.");
+  });
+}
+function populateTeamSelect(directory) {
+  const select = $("team-select");
+  select.innerHTML = '<option value="">Selecione uma equipe</option>';
+  directory.forEach((team) => {
+    const option = document.createElement("option");
+    option.value = team.id;
+    option.textContent = team.name;
+    select.append(option);
+  });
+}
+async function lookupRoom() {
+  const roomCode = $("join-code").value.trim().toUpperCase();
+  if (roomCode.length !== 6) return;
+  try {
+    const roomData = await getRoomDirectory(roomCode);
+    if (!roomData?.meta || roomData.meta.status !== "active") {
+      populateTeamSelect([]);
+      toast("Sala não encontrada ou encerrada.");
+      return;
+    }
+    roomLookup = { code: roomCode, ...roomData };
+    const directory = Object.entries(roomData.directory).map(([id, value]) => ({ id, name: value.name }));
+    populateTeamSelect(directory);
+  } catch (error) {
+    console.error(error);
+    toast("Não foi possível consultar a sala.");
+  }
+}
+$("join-code").addEventListener("change", lookupRoom);
+$("join-code").addEventListener("blur", lookupRoom);
+$("join-code").addEventListener("input", () => {
+  $("join-code").value = $("join-code").value.toUpperCase();
 });
-function renderChallenges(){
-  const team=currentTeam();if(!team)return;
-  $("challenge-list").innerHTML="";
-  mission.challenges.forEach((c,i)=>{const done=!!team.answers[c.id]?.correct;const button=document.createElement("button");button.className="file-item"+(activeChallengeId===c.id?" active":"");button.disabled=i>0&&!team.answers[mission.challenges[i-1].id]?.correct;button.innerHTML=`<span class="file-num">${done?"✓":String(c.id).padStart(2,"0")}</span><span><b>${c.title}</b><small>${done?"ARQUIVO DECIFRADO":button.disabled?"BLOQUEADO":c.category}</small></span>`;button.addEventListener("click",()=>{activeChallengeId=c.id;renderChallenges();renderChallenge();});$("challenge-list").append(button);});
-  if(!activeChallengeId){const next=mission.challenges.find(c=>!team.answers[c.id]?.correct);activeChallengeId=next?.id||5;}
+$("copy-code").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(state.room?.code || ""); toast("Código copiado."); }
+  catch { toast("Não foi possível copiar automaticamente."); }
+});
+
+$("join-btn").addEventListener("click", async () => {
+  if (!currentUid) { toast("Aguarde a autenticação do Firebase."); return; }
+  const roomCode = $("join-code").value.trim().toUpperCase();
+  const teamId = $("team-select").value;
+  if (!teamId) { await lookupRoom(); toast("Selecione uma equipe."); return; }
+  try {
+    const roomData = await getRoomDirectory(roomCode);
+    if (!roomData?.meta || roomData.meta.status !== "active") throw new Error("Sala não encontrada ou encerrada.");
+    const team = await claimTeam(roomCode, teamId, currentUid);
+    state = {
+      room: { code: roomCode, duration: roomData.meta.duration, endsAt: roomData.meta.endsAt },
+      teams: [team]
+    };
+    role = "student";
+    activeTeamId = teamId;
+    activeChallengeId = null;
+    if (stopTeamsListener) stopTeamsListener();
+    if (stopTeamListener) stopTeamListener();
+    stopTeamListener = listenTeam(roomCode, teamId, (updatedTeam) => {
+      if (role !== "student" || activeTeamId !== teamId) return;
+      state.teams = [updatedTeam];
+      persistLocal();
+      $("active-team").textContent = updatedTeam.name;
+      renderChallenges();
+      updateProgress();
+    }, (error) => {
+      console.error(error);
+      toast("Conexão com a equipe interrompida.");
+    });
+    persistLocal();
+    $("student-empty").classList.add("hidden");
+    $("game-area").classList.remove("hidden");
+    $("active-team").textContent = team.name;
+    renderChallenges();
+    updateProgress();
+    startTimer();
+    $("room-label").textContent = `SALA ${roomCode}`;
+    toast("Equipe conectada à sala.");
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Não foi possível entrar na equipe.");
+  }
+});
+
+function save() {
+  persistLocal();
+  const team = currentTeam();
+  if (role === "student" && team && state.room?.code) {
+    writeTeam(state.room.code, team.id, team).catch((error) => {
+      console.error(error);
+      toast("Não foi possível salvar no banco de dados.");
+    });
+  }
+  if (role === "teacher") renderTeacher();
+}
+
+function renderChallenges() {
+  const team = currentTeam();
+  if (!team) return;
+  $("challenge-list").innerHTML = "";
+  mission.challenges.forEach((challenge, index) => {
+    const done = team.answers?.[challenge.id]?.correct === true;
+    const button = document.createElement("button");
+    button.className = "file-item" + (activeChallengeId === challenge.id ? " active" : "");
+    button.disabled = index > 0 && team.answers?.[mission.challenges[index - 1].id]?.correct !== true;
+    const number = document.createElement("span");
+    number.className = "file-num";
+    number.textContent = done ? "✓" : String(challenge.id).padStart(2, "0");
+    const info = document.createElement("span");
+    const title = document.createElement("b");
+    title.textContent = challenge.title;
+    const detail = document.createElement("small");
+    detail.textContent = done ? "ARQUIVO DECIFRADO" : button.disabled ? "BLOQUEADO" : challenge.category;
+    info.append(title, detail);
+    button.append(number, info);
+    button.addEventListener("click", () => {
+      activeChallengeId = challenge.id;
+      renderChallenges();
+      renderChallenge();
+    });
+    $("challenge-list").append(button);
+  });
+  if (!activeChallengeId) {
+    activeChallengeId = mission.challenges.find((challenge) => team.answers?.[challenge.id]?.correct !== true)?.id || 5;
+  }
   renderChallenge();
 }
-function renderChallenge(){
-  const c=mission.challenges.find(x=>x.id===activeChallengeId),team=currentTeam();if(!c||!team)return;
-  const panel=$("challenge-panel");panel.innerHTML="";
-  const top=document.createElement("div");top.className="challenge-top";top.innerHTML=`<span>ARQUIVO ${String(c.id).padStart(2,"0")} / 05</span><span>${c.category}</span>`;panel.append(top);
-  const title=document.createElement("h3");title.textContent=c.title;panel.append(title);
-  const intro=document.createElement("p");intro.textContent=c.intro;panel.append(intro);
-  const evidence=document.createElement("div");evidence.className="evidence";evidence.innerHTML=`<small>${c.evidenceTitle}</small>`;const quote=document.createElement("p");quote.textContent=c.evidence;evidence.append(quote);const note=document.createElement("p");note.textContent=c.note;note.style.cssText="font:10px Manrope;color:#9aa5a8;margin:10px 0 0;font-style:normal";evidence.append(note);panel.append(evidence);
-  const question=document.createElement("p");question.className="question";question.textContent=c.question;panel.append(question);
-  if(c.type==="choice"){const options=document.createElement("div");options.className="answer-options";c.options.forEach((opt,i)=>{const label=document.createElement("label");label.className="answer-option";const radio=document.createElement("input");radio.type="radio";radio.name="answer";radio.value=i;label.append(radio,document.createTextNode(opt));options.append(label);});panel.append(options);}
-  if(c.type==="match"){const options=document.createElement("div");options.className="answer-options";c.pairs.forEach(([s],i)=>{const label=document.createElement("label");label.className="field";label.style.margin="6px 0";label.textContent=s;const select=document.createElement("select");select.dataset.pair=i;select.innerHTML='<option value="">Selecione a relação</option>'+c.options.map((o,j)=>`<option value="${j}">${o}</option>`).join("");label.append(select);options.append(label);});panel.append(options);}
-  if(c.type==="text"){const area=document.createElement("textarea");area.id="essay-answer";area.className="answer-text";area.placeholder="Registre a interpretação histórica da equipe...";area.value=team.essay||"";panel.append(area);const rubric=document.createElement("p");rubric.className="muted";rubric.textContent=c.rubric;panel.append(rubric);}
-  const hint=document.createElement("div");hint.id="hint-area";panel.append(hint);
-  const feedback=document.createElement("div");feedback.id="answer-feedback";panel.append(feedback);
-  const actions=document.createElement("div");actions.className="challenge-actions";
-  const hintBtn=document.createElement("button");hintBtn.className="button button-outline";hintBtn.textContent="SOLICITAR DICA";hintBtn.addEventListener("click",()=>showHint(c,team));actions.append(hintBtn);
-  const submit=document.createElement("button");submit.className="button button-gold";submit.textContent=c.type==="text"?"ENVIAR PARA AVALIAÇÃO":"VALIDAR RESPOSTA";submit.addEventListener("click",()=>submitAnswer(c,team));actions.append(submit);panel.append(actions);
-  if(team.answers[c.id]?.correct){feedback.className="feedback good";feedback.textContent="Arquivo decifrado! A próxima pista está liberada.";submit.disabled=true;submit.textContent="DESAFIO CONCLUÍDO";}
-  if(team.hints[c.id]){hint.className="hint-box";hint.textContent=`Dica utilizada: ${team.hints[c.id]} de 2`;}
+function renderChallenge() {
+  const challenge = mission.challenges.find((item) => item.id === activeChallengeId);
+  const team = currentTeam();
+  if (!challenge || !team) return;
+  const panel = $("challenge-panel");
+  panel.innerHTML = "";
+  const top = document.createElement("div");
+  top.className = "challenge-top";
+  top.innerHTML = `<span>ARQUIVO ${String(challenge.id).padStart(2, "0")} / 05</span><span>${challenge.category}</span>`;
+  panel.append(top);
+  const title = document.createElement("h3");
+  title.textContent = challenge.title;
+  panel.append(title);
+  const intro = document.createElement("p");
+  intro.textContent = challenge.intro;
+  panel.append(intro);
+  const evidence = document.createElement("div");
+  evidence.className = "evidence";
+  const evidenceTitle = document.createElement("small");
+  evidenceTitle.textContent = challenge.evidenceTitle;
+  const quote = document.createElement("p");
+  quote.textContent = challenge.evidence;
+  const note = document.createElement("p");
+  note.textContent = challenge.note;
+  note.style.cssText = "font:10px Manrope;color:#9aa5a8;margin:10px 0 0;font-style:normal";
+  evidence.append(evidenceTitle, quote, note);
+  panel.append(evidence);
+  const question = document.createElement("p");
+  question.className = "question";
+  question.textContent = challenge.question;
+  panel.append(question);
+
+  if (challenge.type === "choice") {
+    const options = document.createElement("div");
+    options.className = "answer-options";
+    challenge.options.forEach((option, index) => {
+      const label = document.createElement("label");
+      label.className = "answer-option";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "answer";
+      radio.value = index;
+      label.append(radio, document.createTextNode(option));
+      options.append(label);
+    });
+    panel.append(options);
+  }
+  if (challenge.type === "match") {
+    const options = document.createElement("div");
+    options.className = "answer-options";
+    challenge.pairs.forEach(([statement], index) => {
+      const label = document.createElement("label");
+      label.className = "field";
+      label.style.margin = "6px 0";
+      label.textContent = statement;
+      const select = document.createElement("select");
+      select.dataset.pair = index;
+      select.innerHTML = '<option value="">Selecione a relação</option>' + challenge.options.map((option, optionIndex) => `<option value="${optionIndex}">${option}</option>`).join("");
+      label.append(select);
+      options.append(label);
+    });
+    panel.append(options);
+  }
+  if (challenge.type === "text") {
+    const area = document.createElement("textarea");
+    area.id = "essay-answer";
+    area.className = "answer-text";
+    area.placeholder = "Registre a interpretação histórica da equipe...";
+    area.value = team.essay || "";
+    panel.append(area);
+    const rubric = document.createElement("p");
+    rubric.className = "muted";
+    rubric.textContent = challenge.rubric;
+    panel.append(rubric);
+    if (team.answers?.[challenge.id]?.submitted && !team.answers?.[challenge.id]?.correct) {
+      const pending = document.createElement("p");
+      pending.className = "feedback";
+      pending.textContent = "Resposta enviada. Aguardando avaliação do professor.";
+      panel.append(pending);
+    }
+  }
+  const hint = document.createElement("div");
+  hint.id = "hint-area";
+  panel.append(hint);
+  const feedback = document.createElement("div");
+  feedback.id = "answer-feedback";
+  panel.append(feedback);
+  const actions = document.createElement("div");
+  actions.className = "challenge-actions";
+  const hintButton = document.createElement("button");
+  hintButton.className = "button button-outline";
+  hintButton.textContent = "SOLICITAR DICA";
+  hintButton.addEventListener("click", () => showHint(challenge, team));
+  actions.append(hintButton);
+  const submit = document.createElement("button");
+  submit.className = "button button-gold";
+  submit.textContent = challenge.type === "text" ? "ENVIAR PARA AVALIAÇÃO" : "VALIDAR RESPOSTA";
+  submit.addEventListener("click", () => submitAnswer(challenge, team));
+  actions.append(submit);
+  panel.append(actions);
+
+  if (team.answers?.[challenge.id]?.correct) {
+    feedback.className = "feedback good";
+    feedback.textContent = challenge.type === "text" ? "Resposta aprovada pelo professor. Missão concluída!" : "Arquivo decifrado! A próxima pista está liberada.";
+    submit.disabled = true;
+    submit.textContent = "DESAFIO CONCLUÍDO";
+  } else if (challenge.type === "text" && team.answers?.[challenge.id]?.submitted) {
+    submit.disabled = true;
+    submit.textContent = "AGUARDANDO AVALIAÇÃO";
+  }
+  if (team.hints?.[challenge.id]) {
+    hint.className = "hint-box";
+    hint.textContent = `Dica utilizada: ${team.hints[challenge.id]} de 2`;
+  }
 }
-function showHint(c,team){const used=team.hints[c.id]||0;if(used>=2){toast("As duas dicas deste arquivo já foram utilizadas.");return;}team.hints[c.id]=used+1;const area=$("hint-area");area.className="hint-box";area.textContent=`DICA ${used+1}: ${c.hints[used]}`;save();renderTeacher();}
-function submitAnswer(c,team){
-  const feedback=$("answer-feedback");let correct=false;
-  if(c.type==="choice"){const selected=document.querySelector('input[name="answer"]:checked');correct=!!selected&&Number(selected.value)===c.answer;}
-  if(c.type==="match"){const vals=[...document.querySelectorAll("[data-pair]")].map(x=>x.value);correct=vals.length===4&&vals.every((v,i)=>Number(v)===c.answer[i]);}
-  if(c.type==="text"){const value=$("essay-answer").value.trim();if(value.length<45){feedback.className="feedback bad";feedback.textContent="Desenvolva melhor a explicação (mínimo de 45 caracteres).";return;}team.essay=value;team.answers[c.id]={correct:true,submitted:true,manualReview:true};team.finishedAt=Date.now();save();renderChallenges();updateProgress();toast("Mensagem registrada. Professor: revise a justificativa.");return;}
-  if(correct){team.answers[c.id]={correct:true};save();feedback.className="feedback good";feedback.textContent="Resposta correta. Arquivo decifrado!";updateProgress();setTimeout(()=>renderChallenges(),650);if(solvedCount(team)===5){team.finishedAt=Date.now();save();toast("Missão concluída!");}}
-  else{feedback.className="feedback bad";feedback.textContent="A pista ainda não foi decifrada. Releia o documento e tente novamente.";}
+function showHint(challenge, team) {
+  const used = team.hints?.[challenge.id] || 0;
+  if (used >= 2) { toast("As duas dicas deste arquivo já foram utilizadas."); return; }
+  team.hints = team.hints || {};
+  team.hints[challenge.id] = used + 1;
+  const area = $("hint-area");
+  area.className = "hint-box";
+  area.textContent = `DICA ${used + 1}: ${challenge.hints[used]}`;
+  save();
 }
-function updateProgress(){const team=currentTeam();if(!team)return;const count=solvedCount(team);$("progress-text").textContent=`${count} de 5 arquivos decifrados`;$("progress-bar").style.width=(count/5*100)+"%";if(count===5)toast("Todos os arquivos foram decifrados.");}
-function startTimer(){if(timerHandle)clearInterval(timerHandle);const end=state.room.endsAt;const tick=()=>{const seconds=Math.max(0,Math.floor((end-Date.now())/1000));$("timer").textContent=`${String(Math.floor(seconds/60)).padStart(2,"0")}:${String(seconds%60).padStart(2,"0")}`;if(seconds===0){clearInterval(timerHandle);toast("Tempo encerrado. Registrem o que conseguiram descobrir.");}};tick();timerHandle=setInterval(tick,1000);}
-function renderTeacher(){
-  $("stat-teams").textContent=state.teams.length;
-  const avg=state.teams.length?Math.round(state.teams.reduce((s,t)=>s+solvedCount(t),0)/(state.teams.length*5)*100):0;
-  $("stat-progress").textContent=avg+"%";$("stat-finished").textContent=state.teams.filter(t=>solvedCount(t)===5).length;
-  $("team-report").innerHTML="";
-  if(!state.teams.length){$("team-report").innerHTML='<p class="muted">Crie uma sala para visualizar o acompanhamento das equipes.</p>';$("export-report").disabled=true;return;}
-  $("export-report").disabled=false;
-  state.teams.forEach(t=>{const row=document.createElement("div");row.className="report-row";const left=document.createElement("div");left.innerHTML=`<b>${escapeHtml(t.name)}</b><small>${solvedCount(t)} de 5 arquivos decifrados · ${t.finishedAt?"missão concluída":"em andamento"}</small>`;const right=document.createElement("span");right.className="report-score";right.textContent=score(t)+" pts";row.append(left,right);$("team-report").append(row);});
+function submitAnswer(challenge, team) {
+  const feedback = $("answer-feedback");
+  let correct = false;
+  if (challenge.type === "choice") {
+    const selected = document.querySelector('input[name="answer"]:checked');
+    correct = !!selected && Number(selected.value) === challenge.answer;
+  }
+  if (challenge.type === "match") {
+    const values = [...document.querySelectorAll("[data-pair]")].map((item) => item.value);
+    correct = values.length === 4 && values.every((value, index) => Number(value) === challenge.answer[index]);
+  }
+  if (challenge.type === "text") {
+    const value = $("essay-answer").value.trim();
+    if (value.length < 45) {
+      feedback.className = "feedback bad";
+      feedback.textContent = "Desenvolva melhor a explicação (mínimo de 45 caracteres).";
+      return;
+    }
+    team.essay = value;
+    team.answers = team.answers || {};
+    team.answers[challenge.id] = { correct: false, submitted: true, manualReview: true, submittedAt: Date.now() };
+    save();
+    renderChallenge();
+    toast("Justificativa enviada ao professor para avaliação.");
+    return;
+  }
+  if (correct) {
+    team.answers = team.answers || {};
+    team.answers[challenge.id] = { correct: true, submittedAt: Date.now() };
+    save();
+    feedback.className = "feedback good";
+    feedback.textContent = "Resposta correta. Arquivo decifrado!";
+    updateProgress();
+    setTimeout(renderChallenges, 650);
+  } else {
+    feedback.className = "feedback bad";
+    feedback.textContent = "A pista ainda não foi decifrada. Releia o documento e tente novamente.";
+  }
 }
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-$("export-report").addEventListener("click",()=>{const rows=[["Equipe","Arquivos decifrados","Pontuação","Justificativa"],...state.teams.map(t=>[t.name,solvedCount(t),score(t),t.essay||""])];const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(";")).join("\n");const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="resultados-arquivo-secreto.csv";a.click();URL.revokeObjectURL(a.href);});
-renderNameInputs();populateTeamSelect();renderTeacher();if(state.room){$("room-label").textContent="SALA "+state.room.code;$("join-code").value=state.room.code;$("room-code-display").textContent=state.room.code;$("room-created").classList.remove("hidden");}
+function updateProgress() {
+  const team = currentTeam();
+  if (!team) return;
+  const count = solvedCount(team);
+  $("progress-text").textContent = `${count} de 5 arquivos decifrados`;
+  $("progress-bar").style.width = (count / 5 * 100) + "%";
+  if (count === 5) toast("Todos os arquivos foram decifrados.");
+}
+function startTimer() {
+  if (timerHandle) clearInterval(timerHandle);
+  const end = state.room.endsAt;
+  const tick = () => {
+    const seconds = Math.max(0, Math.floor((end - Date.now()) / 1000));
+    $("timer").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+    if (seconds === 0) {
+      clearInterval(timerHandle);
+      toast("Tempo encerrado. Registrem o que conseguiram descobrir.");
+    }
+  };
+  tick();
+  timerHandle = setInterval(tick, 1000);
+}
+
+async function approveEssay(teamId) {
+  if (role !== "teacher" || !state.room) return;
+  const team = state.teams.find((item) => item.id === teamId);
+  if (!team?.answers?.[5]?.submitted) return;
+  team.answers[5] = { ...team.answers[5], correct: true, reviewedAt: Date.now() };
+  if (solvedCount(team) === 5) team.finishedAt = Date.now();
+  try {
+    await writeTeam(state.room.code, team.id, team);
+    persistLocal();
+    renderTeacher();
+    toast(`Justificativa de ${team.name} aprovada.`);
+  } catch (error) {
+    console.error(error);
+    toast("Não foi possível registrar a avaliação.");
+  }
+}
+function renderTeacher() {
+  $("stat-teams").textContent = state.teams.length;
+  const average = state.teams.length
+    ? Math.round(state.teams.reduce((sum, team) => sum + solvedCount(team), 0) / (state.teams.length * 5) * 100)
+    : 0;
+  $("stat-progress").textContent = average + "%";
+  $("stat-finished").textContent = state.teams.filter((team) => solvedCount(team) === 5).length;
+  $("team-report").innerHTML = "";
+  if (!state.teams.length) {
+    $("team-report").innerHTML = '<p class="muted">Crie uma sala para visualizar o acompanhamento das equipes.</p>';
+    $("export-report").disabled = true;
+    return;
+  }
+  $("export-report").disabled = false;
+  state.teams.forEach((team) => {
+    const row = document.createElement("div");
+    row.className = "report-row";
+    const left = document.createElement("div");
+    const name = document.createElement("b");
+    name.textContent = team.name;
+    const detail = document.createElement("small");
+    detail.textContent = `${solvedCount(team)} de 5 arquivos decifrados · ${team.finishedAt ? "missão concluída" : "em andamento"}`;
+    left.append(name, detail);
+    const right = document.createElement("span");
+    right.className = "report-score";
+    right.textContent = score(team) + " pts";
+    row.append(left, right);
+    $("team-report").append(row);
+
+    if (team.answers?.[5]?.submitted && !team.answers?.[5]?.correct) {
+      const review = document.createElement("div");
+      review.className = "evidence";
+      const heading = document.createElement("small");
+      heading.textContent = `JUSTIFICATIVA PENDENTE · ${team.name}`;
+      const essay = document.createElement("p");
+      essay.textContent = team.essay || "Sem texto registrado.";
+      const approve = document.createElement("button");
+      approve.className = "button button-gold";
+      approve.textContent = "APROVAR JUSTIFICATIVA";
+      approve.addEventListener("click", () => approveEssay(team.id));
+      review.append(heading, essay, approve);
+      $("team-report").append(review);
+    }
+  });
+}
+function escapeCsv(value) { return '"' + String(value ?? "").replace(/"/g, '""') + '"'; }
+$("export-report").addEventListener("click", () => {
+  const rows = [
+    ["Equipe", "Arquivos decifrados", "Pontuação", "Justificativa", "Avaliação"],
+    ...state.teams.map((team) => [
+      team.name, solvedCount(team), score(team), team.essay || "",
+      team.answers?.[5]?.correct ? "Aprovada" : team.answers?.[5]?.submitted ? "Pendente" : "Não enviada"
+    ])
+  ];
+  const csv = rows.map((row) => row.map(escapeCsv).join(";")).join("\n");
+  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "resultados-arquivo-secreto.csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+});
+
+renderNameInputs();
+renderTeacher();
+if (state.room?.ownerUid) showRoomForTeacher();
