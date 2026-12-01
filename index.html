@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <meta name="description" content="Escape Room Histórico — O Arquivo Secreto: A Última Mensagem.">
+  <title>O Arquivo Secreto | Escape Room Histórico</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="grain"></div>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Início"><span class="brand-mark">A</span><span>ARQUIVO <b>HISTÓRICO</b></span></a>
+    <div class="top-meta"><span class="live-dot"></span> OPERAÇÃO 1939—1945 <span class="divider">/</span> <span id="room-label">SEM SALA ATIVA</span></div>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <div class="eyebrow"><span>MISSÃO ESPECIAL</span><span class="line"></span><span>CLASSIFICAÇÃO: RESERVADO</span></div>
+      <h1>O ARQUIVO<br><em>SECRETO</em></h1>
+      <p class="hero-sub">A ÚLTIMA MENSAGEM</p>
+      <p class="intro">Uma mensagem interceptada. Cinco arquivos lacrados. O tempo está correndo. Investigue as pistas e reconstrua os acontecimentos que mudaram o mundo.</p>
+      <div class="hero-stamp"><span>WWII</span><small>HISTORICAL<br>INVESTIGATION</small></div>
+    </section>
+
+    <nav class="tabs" aria-label="Área do jogo">
+      <button class="tab active" data-view="student">ÁREA DA EQUIPE</button>
+      <button class="tab" data-view="teacher">PAINEL DO PROFESSOR</button>
+    </nav>
+
+    <section id="student-view" class="view">
+      <div class="section-heading"><div><span class="kicker">01 / ACESSO</span><h2>Identificação da equipe</h2></div><span class="status-tag">AGUARDANDO ACESSO</span></div>
+      <div class="access-grid">
+        <label class="field">CÓDIGO DA SALA<input id="join-code" maxlength="6" placeholder="Ex.: 7K4P2Q" autocomplete="off"></label>
+        <label class="field">SUA EQUIPE<select id="team-select"><option value="">Selecione uma equipe</option></select></label>
+        <button id="join-btn" class="button button-gold">ACESSAR ARQUIVO <span>↗</span></button>
+      </div>
+      <div id="student-empty" class="notice"><span class="notice-icon">⌁</span><div><b>Nenhuma equipe conectada</b><p>Peça ao professor o código da sala e selecione sua equipe para iniciar a investigação.</p></div></div>
+      <div id="game-area" class="hidden">
+        <div class="game-head">
+          <div><span class="kicker">EQUIPE EM OPERAÇÃO</span><h2 id="active-team">Equipe Alfa</h2><p id="progress-text" class="muted">0 de 5 arquivos desbloqueados</p></div>
+          <div class="timer-box"><span>TEMPO RESTANTE</span><strong id="timer">40:00</strong></div>
+        </div>
+        <div class="progress-track"><div id="progress-bar"></div></div>
+        <div class="mission-layout">
+          <aside class="file-list"><span class="kicker">ARQUIVOS DO CASO</span><div id="challenge-list"></div></aside>
+          <article id="challenge-panel" class="challenge-panel"><div class="empty-file"><span>▣</span><h3>ARQUIVO AGUARDANDO ABERTURA</h3><p>Selecione um arquivo disponível para examinar as evidências.</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="teacher-view" class="view hidden">
+      <div class="section-heading"><div><span class="kicker">02 / COMANDO</span><h2>Painel do professor</h2></div><span class="status-tag">CONTROLE DA MISSÃO</span></div>
+      <div class="teacher-grid">
+        <div class="panel-card">
+          <span class="kicker">CONFIGURAÇÃO DA SALA</span>
+          <label class="field">NÚMERO DE EQUIPES<select id="team-count"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+          <label class="field">DURAÇÃO<select id="duration"><option value="30">30 minutos</option><option value="40" selected>40 minutos</option><option value="50">50 minutos</option><option value="60">60 minutos</option></select></label>
+          <div id="team-names" class="team-names"></div>
+          <button id="create-room" class="button button-gold full">CRIAR NOVA SALA <span>↗</span></button>
+          <div id="room-created" class="room-created hidden"><small>CÓDIGO DE ACESSO</small><strong id="room-code-display">------</strong><button id="copy-code" class="button button-outline full">COPIAR CÓDIGO</button></div>
+        </div>
+        <div class="panel-card">
+          <span class="kicker">MONITORAMENTO</span>
+          <div class="stats-grid"><div class="stat"><strong id="stat-teams">0</strong><span>EQUIPES</span></div><div class="stat"><strong id="stat-progress">0%</strong><span>PROGRESSO MÉDIO</span></div><div class="stat"><strong id="stat-finished">0</strong><span>CONCLUÍRAM</span></div></div>
+          <div class="monitor-title"><b>RELATÓRIO DAS EQUIPES</b><span>ATUALIZAÇÃO LOCAL</span></div>
+          <div id="team-report" class="team-report"><p class="muted">Crie uma sala para visualizar o acompanhamento das equipes.</p></div>
+          <button id="export-report" class="button button-outline full" disabled>EXPORTAR RESULTADOS (CSV)</button>
+        </div>
+      </div>
+      <p class="teacher-note"><b>Nota técnica:</b> esta versão registra os dados no navegador em uso. O acompanhamento simultâneo de celulares diferentes será ativado na etapa de integração com Firebase.</p>
+    </section>
+
+    <footer class="footer"><span>ARQUIVO HISTÓRICO <b>•</b> PROJETO DIDÁTICO</span><span>UMA EXPERIÊNCIA DE INVESTIGAÇÃO HISTÓRICA</span></footer>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
