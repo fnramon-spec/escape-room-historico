@@ -37,12 +37,14 @@ export async function createRoomRemote(room, teams, ownerUid) {
 }
 
 export async function getRoomDirectory(code) {
-  const snapshot = await get(roomRef(code));
-  if (!snapshot.exists()) return null;
-  const value = snapshot.val();
+  const [metaSnapshot, directorySnapshot] = await Promise.all([
+    get(ref(db, `rooms/${code}/meta`)),
+    get(ref(db, `rooms/${code}/teamDirectory`))
+  ]);
+  if (!metaSnapshot.exists()) return null;
   return {
-    meta: value.meta || null,
-    directory: value.teamDirectory || {}
+    meta: metaSnapshot.val(),
+    directory: directorySnapshot.val() || {}
   };
 }
 
