@@ -16,6 +16,5 @@ export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getDatabase(app);
 
-// Cada dispositivo recebe uma identidade anônima do Firebase.
-// A identidade não substitui as regras de autorização do banco.
-export const authReady = signInAnonymously(auth);
+// Retorna o usuário autenticado para que cada dispositivo tenha um UID.
+export const authReady = signInAnonymously(auth).then((credential) => credential.user);
