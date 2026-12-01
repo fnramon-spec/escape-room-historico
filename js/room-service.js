@@ -23,7 +23,7 @@ export async function createRoomRemote(room, teams, ownerUid) {
     initialTeams[team.id] = {
       id: team.id,
       name: team.name,
-      memberUid: null,
+      memberUid: "",
       answers: {},
       hints: {},
       essay: "",
