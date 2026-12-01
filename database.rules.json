@@ -1,0 +1,24 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomCode": {
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && ((!data.exists() && newData.child('ownerUid').val() === auth.uid) || data.child('ownerUid').val() === auth.uid)"
+        },
+        "teamDirectory": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid"
+        },
+        "teams": {
+          ".read": "auth != null && root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid",
+          "$teamId": {
+            ".read": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || data.child('memberUid').val() === auth.uid || !data.child('memberUid').exists())",
+            ".write": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || (data.child('memberUid').val() === auth.uid && newData.child('memberUid').val() === auth.uid) || (!data.child('memberUid').exists() && newData.child('memberUid').val() === auth.uid))",
+            ".validate": "newData.hasChildren(['id', 'name', 'memberUid', 'answers', 'hints', 'essay']) && newData.child('id').val() === $teamId && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || newData.child('name').val() === data.child('name').val())"
+          }
+        }
+      }
+    }
+  }
+}
