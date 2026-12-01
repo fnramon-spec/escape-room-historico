@@ -1,4 +1,5 @@
 import { mission } from "../data/missions.js";
+import { authReady } from "./firebase.js";
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "arquivo-secreto-v1";
@@ -7,6 +8,15 @@ let activeTeamId = null;
 let activeChallengeId = null;
 let timerHandle = null;
 let hintShown = {};
+
+authReady.then(() => {
+  const status = document.getElementById("firebase-status");
+  if (status) status.textContent = "IDENTIDADE FIREBASE ATIVA";
+}).catch((error) => {
+  const status = document.getElementById("firebase-status");
+  if (status) status.textContent = "FALHA NA AUTENTICAÇÃO";
+  console.error("Firebase Authentication:", error);
+});
 
 function loadState(){ try{return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {room:null,teams:[]};}catch{return {room:null,teams:[]};} }
 function save(){ localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); renderTeacher(); }
