@@ -32,7 +32,9 @@ export async function createRoomRemote(room, teams, ownerUid) {
   });
 
   await set(ref(db, `rooms/${code}/teamDirectory`), directory);
-  await set(ref(db, `rooms/${code}/teams`), initialTeams);
+  await Promise.all(Object.entries(initialTeams).map(([teamId, team]) =>
+    set(ref(db, `rooms/${code}/teams/${teamId}`), team)
+  ));
   return code;
 }
 
