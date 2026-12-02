@@ -225,6 +225,10 @@ function save() {
 function renderChallenges() {
   const team = currentTeam();
   if (!team) return;
+  if (solvedCount(team) === mission.challenges.length) {
+    renderCompletionScreen(team);
+    return;
+  }
   $("challenge-list").innerHTML = "";
   mission.challenges.forEach((challenge, index) => {
     const done = team.answers?.[challenge.id]?.correct === true;
@@ -422,8 +426,64 @@ function updateProgress() {
   if (!team) return;
   const count = solvedCount(team);
   $("progress-text").textContent = `${count} de 5 arquivos decifrados`;
-  $("progress-bar").style.width = (count / 5 * 100) + "%";
-  if (count === 5) toast("Todos os arquivos foram decifrados.");
+  $("progress-bar").style.width = (count / mission.challenges.length * 100) + "%";
+  if (count === mission.challenges.length) renderCompletionScreen(team);
+}
+function renderCompletionScreen(team) {
+  const panel = $("challenge-panel");
+  if (!panel || panel.dataset.completion === "true") return;
+  panel.dataset.completion = "true";
+  $("challenge-list").innerHTML = "";
+  const completedAt = team.finishedAt ? new Date(team.finishedAt) : new Date();
+  const elapsed = team.startedAt ? Math.max(0, Math.round((completedAt - team.startedAt) / 60000)) : null;
+  const scoreValue = score(team);
+  panel.innerHTML = "";
+  const badge = document.createElement("div");
+  badge.className = "completion-seal";
+  badge.textContent = "MISSÃO CONCLUÍDA";
+  const title = document.createElement("h2");
+  title.className = "completion-title";
+  title.textContent = "Arquivo recuperado!";
+  const thanks = document.createElement("p");
+  thanks.className = "completion-thanks";
+  thanks.textContent = `Parabéns, ${team.name}! Obrigado pelo empenho, pela investigação e pelo trabalho em equipe. Vocês decifraram todos os arquivos e reconstruíram uma parte fundamental da história da Segunda Guerra Mundial.`;
+  const stats = document.createElement("div");
+  stats.className = "completion-stats";
+  [
+    [String(mission.challenges.length), "ARQUIVOS DECIFRADOS"],
+    [`${scoreValue} pts`, "PONTUAÇÃO"],
+    [elapsed === null ? "Concluída" : `${elapsed} min`, "TEMPO DE INVESTIGAÇÃO"]
+  ].forEach(([value, label]) => {
+    const item = document.createElement("div");
+    item.className = "completion-stat";
+    const strong = document.createElement("strong");
+    strong.textContent = value;
+    const small = document.createElement("small");
+    small.textContent = label;
+    item.append(strong, small);
+    stats.append(item);
+  });
+  const summaryTitle = document.createElement("h3");
+  summaryTitle.className = "completion-subtitle";
+  summaryTitle.textContent = "O QUE A EQUIPE INVESTIGOU";
+  const summary = document.createElement("ol");
+  summary.className = "completion-summary";
+  const points = [
+    "1939 — A invasão da Polônia pela Alemanha marcou o início da guerra na Europa; Reino Unido e França declararam guerra à Alemanha.",
+    "1944 — O Dia D, em 6 de junho, foi o desembarque das forças aliadas na Normandia, abrindo uma frente de combate no oeste europeu.",
+    "Impactos da guerra — Destruição de cidades e infraestrutura, economia voltada à produção militar, deslocamentos populacionais e Holocausto.",
+    "Cronologia — A equipe organizou os acontecimentos: invasão da Polônia (1939), Dia D (1944) e rendição alemã (1945).",
+    "Dimensão global — O conflito envolveu vários países e regiões, mobilizou soldados, trabalhadores, indústrias e populações civis, e produziu efeitos para além dos campos de batalha."
+  ];
+  points.forEach((point) => {
+    const item = document.createElement("li");
+    item.textContent = point;
+    summary.append(item);
+  });
+  const closing = document.createElement("p");
+  closing.className = "completion-closing";
+  closing.textContent = "A investigação termina aqui, mas a reflexão histórica continua: compreender a guerra também é reconhecer seus impactos humanos e a importância de preservar a memória.";
+  panel.append(badge, title, thanks, stats, summaryTitle, summary, closing);
 }
 function startTimer() {
   if (timerHandle) clearInterval(timerHandle);
