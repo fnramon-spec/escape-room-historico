@@ -32,7 +32,7 @@ function toast(message) {
 }
 function code() { return Math.random().toString(36).slice(2, 8).toUpperCase(); }
 function teamTemplate(name, id) {
-  return { id, name, memberUid: null, answers: {}, hints: {}, essay: "", finishedAt: null };
+  return { id, name, memberUid: "", answers: {}, hints: {}, essay: "", finishedAt: null };
 }
 function currentTeam() { return state.teams.find((team) => team.id === activeTeamId); }
 function solvedCount(team) {
