@@ -13,8 +13,8 @@
         "teams": {
           ".read": "auth != null && root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid",
           "$teamId": {
-            ".read": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || data.child('memberUid').val() === auth.uid || !data.child('memberUid').val())",
-            ".write": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || (data.child('memberUid').val() === auth.uid && newData.child('memberUid').val() === auth.uid) || (!data.child('memberUid').val() && newData.child('memberUid').val() === auth.uid))",
+            ".read": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || data.child('memberUid').val() === auth.uid || data.child('memberUid').val() === '')",
+            ".write": "auth != null && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || (data.child('memberUid').val() === auth.uid && newData.child('memberUid').val() === auth.uid) || (data.child('memberUid').val() === '' && newData.child('memberUid').val() === auth.uid))",
             ".validate": "newData.hasChildren(['id', 'name', 'memberUid', 'essay']) && newData.child('id').val() === $teamId && (root.child('rooms').child($roomCode).child('meta').child('ownerUid').val() === auth.uid || newData.child('name').val() === data.child('name').val())"
           }
         }
