@@ -51,13 +51,37 @@ export async function getRoomDirectory(code) {
 }
 
 export async function claimTeam(code, teamId, uid) {
-  const result = await runTransaction(teamRef(code, teamId), (current) => {
-    if (!current) return;
-    if (current.memberUid && current.memberUid !== uid) return;
-    return { ...current, memberUid: uid };
+  const target = teamRef(code, teamId);
+
+  // Confirma que a equipe existe e distingue uma reserva real de uma falha
+  // de leitura/transação do Firebase.
+  const initialSnapshot = await get(target);
+  if (!initialSnapshot.exists()) {
+    throw new Error("Esta equipe não foi encontrada na sala. Atualize o código e selecione novamente.");
+  }
+
+  const initialTeam = initialSnapshot.val();
+  const currentMember = initialTeam.memberUid ?? "";
+  if (currentMember !== "" && currentMember !== uid) {
+    throw new Error("Esta equipe já está reservada por outro dispositivo. Escolha outra equipe ou peça ao professor para liberar a reserva.");
+  }
+
+  const result = await runTransaction(target, (current) => {
+    // O get() acima confirmou o registro; usa os dados lidos caso o cache
+    // local da transação ainda esteja vazio na primeira execução.
+    const team = current || initialTeam;
+    const memberUid = team.memberUid ?? "";
+    if (memberUid !== "" && memberUid !== uid) return;
+    return { ...team, memberUid: uid };
   }, { applyLocally: false });
 
-  if (!result.committed) throw new Error("Esta equipe já está conectada em outro dispositivo.");
+  if (!result.committed) {
+    const latest = result.snapshot.val();
+    if (latest && latest.memberUid && latest.memberUid !== uid) {
+      throw new Error("Esta equipe acabou de ser reservada por outro dispositivo. Escolha outra equipe.");
+    }
+    throw new Error("O Firebase não confirmou a reserva da equipe. Verifique as regras de acesso do Realtime Database.");
+  }
   return result.snapshot.val();
 }
 
