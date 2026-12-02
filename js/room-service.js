@@ -101,7 +101,7 @@ export function listenTeam(code, teamId, callback, onError) {
 export async function writeTeam(code, teamId, team) {
   const { id, name, memberUid, answers, hints, essay, finishedAt } = team;
   await set(teamRef(code, teamId), {
-    id, name, memberUid: memberUid || null,
+    id, name, memberUid: memberUid || "",
     answers: answers || {}, hints: hints || {},
     essay: essay || "", finishedAt: finishedAt || null
   });
